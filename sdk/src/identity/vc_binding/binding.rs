@@ -185,6 +185,7 @@ mod tests {
             )],
             sig_type: "cawg.verifiable_credential_binding".to_owned(),
             roles: vec!["cawg.creator".to_owned()],
+            trust_registry: vec![],
         };
 
         assert_eq!(

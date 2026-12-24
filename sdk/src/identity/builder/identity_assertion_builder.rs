@@ -535,6 +535,7 @@ mod tests {
             referenced_assertions: vec![],
             sig_type: "INVALID.identity.naive_credential".to_owned(),
             roles: vec![],
+            trust_registry: vec![],
         };
 
         let DynamicAssertionContent::Cbor(unpadded) =

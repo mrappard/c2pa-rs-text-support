@@ -318,6 +318,7 @@ mod tests {
         let signer_payload = SignerPayload {
             referenced_assertions: vec![referenced],
             roles: vec![],
+            trust_registry: vec![],
             sig_type: "cawg.x509.cose".to_owned(),
         };
 
