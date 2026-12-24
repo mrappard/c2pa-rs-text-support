@@ -112,6 +112,26 @@ fn data_hash_exclusions_match_manifest(
     }
 }
 
+/// The manifest location to hold a data hash's exclusions to. It is `manifest_store_range`, unless
+/// this is structured text whose only exclusion is the delimited one of c2pa-org/specs-core#2664.
+fn manifest_range_for<'a>(
+    exclusions: &[HashRange],
+    svi: &'a StoreValidationInfo<'_>,
+) -> Option<&'a HashRange> {
+    let range = svi.manifest_store_range.as_ref();
+    match (exclusions, svi.manifest_delimited_range.as_ref()) {
+        // An update manifest changes the block's length, so compare where it starts as well.
+        ([only], Some(delimited))
+            if only == delimited
+                || (only.start() == delimited.start()
+                    && range.is_none_or(|r| r.start() != delimited.start())) =>
+        {
+            Some(delimited)
+        }
+        _ => range,
+    }
+}
+
 impl Claim {
     /// Verify claim signature, assertion store and asset hashes
     /// claim - claim to be verified
@@ -1098,7 +1118,7 @@ impl Claim {
                         let mut start_adjust = 0;
                         let mut start_offset = 0;
                         if let Some(exclusions) = &mut dh.exclusions {
-                            if let Some(range) = &svi.manifest_store_range {
+                            if let Some(range) = manifest_range_for(exclusions, svi) {
                                 // find the range that starts at the same position as the manifest store range
                                 if let Some(pos) =
                                     exclusions.iter().position(|r| r.start() == range.start())
@@ -1127,7 +1147,7 @@ impl Claim {
                         if let Some(exclusions) = &dh.exclusions {
                             if !data_hash_exclusions_match_manifest(
                                 exclusions,
-                                svi.manifest_store_range.as_ref(),
+                                manifest_range_for(exclusions, svi),
                                 svi.is_embedded,
                             ) {
                                 log_item!(

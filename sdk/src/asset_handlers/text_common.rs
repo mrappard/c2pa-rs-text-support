@@ -87,13 +87,16 @@ pub(crate) fn parse_manifest_reference(reference: &str) -> Result<ManifestRefere
 /// only a URL or a `data:` URI, and A.9.5 treats an empty one as a failure. Text that is
 /// neither means the surrounding delimiters are ordinary content (prose describing the
 /// format, say) rather than a manifest block, so handlers must leave it alone.
+///
+/// The reference is excluded from the hash, so it must stay inside the comment that carries it:
+/// it is limited to RFC 3986 URI characters (which rules out `-->`) and may not contain `*/`.
 pub(crate) fn is_manifest_reference(reference: &str) -> bool {
     let reference = reference.trim();
+    if reference.is_empty() || !reference.chars().all(is_uri_char) || reference.contains("*/") {
+        return false;
+    }
     if reference.starts_with(DATA_URI_PREFIX) {
         return true;
-    }
-    if reference.is_empty() || reference.contains(char::is_whitespace) {
-        return false;
     }
     // Absolute URI: an RFC 3986 scheme followed by a non-empty remainder.
     match reference.split_once(':') {
@@ -106,6 +109,11 @@ pub(crate) fn is_manifest_reference(reference: &str) -> bool {
         }
         None => false,
     }
+}
+
+/// An RFC 3986 character: unreserved, reserved, or `%` for a percent-encoded octet.
+fn is_uri_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c)
 }
 
 #[cfg(test)]

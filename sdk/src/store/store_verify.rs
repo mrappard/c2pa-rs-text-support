@@ -53,6 +53,8 @@ pub(crate) struct StoreValidationInfo<'a> {
     pub update_manifest_label: Option<String>,    // label of the update manifest if it exists
     pub manifest_store_range: Option<HashRange>, // range of the manifest store in the asset for data hash exclusions
     pub certificate_statuses: HashMap<String, Vec<Vec<u8>>>, // list of certificate status assertions for each serial
+    /// For structured text, the other exclusion a data hash may have: see `delimited_span`.
+    pub manifest_delimited_range: Option<HashRange>,
     pub is_embedded: bool, // whether the manifest was read out of the asset being validated, vs. supplied separately (sidecar/remote)
 }
 
@@ -384,6 +386,29 @@ impl Store {
 
         // get the manifest offset position
         if let Some(asset_data) = asset_data {
+            #[cfg(feature = "unstable_structured_text")]
+            {
+                use crate::asset_handlers::structured_text_io::delimited_span;
+                let span = match asset_data {
+                    #[cfg(feature = "file_io")]
+                    ClaimAssetData::Path(path) => match io.supported_extension(path) {
+                        Some(format) => delimited_span(&format, &mut std::fs::File::open(path)?),
+                        None => None,
+                    },
+                    ClaimAssetData::Bytes(items, typ) => {
+                        delimited_span(typ, &mut Cursor::new(items))
+                    }
+                    ClaimAssetData::Stream(reader, typ) => {
+                        let span = delimited_span(typ, reader);
+                        reader.rewind()?;
+                        span
+                    }
+                    _ => None,
+                };
+                svi.manifest_delimited_range =
+                    span.map(|(start, length)| HashRange::new(start as u64, length as u64));
+            }
+
             let locations = match asset_data {
                 #[cfg(feature = "file_io")]
                 ClaimAssetData::Path(path) => {

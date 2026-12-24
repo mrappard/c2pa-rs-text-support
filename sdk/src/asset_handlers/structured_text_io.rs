@@ -94,6 +94,9 @@ pub struct StructuredTextIO {
 struct BlockInfo {
     start: usize,
     end: usize,
+    /// `[begin, past_end)` runs from the `BEGIN` delimiter through the `END` delimiter.
+    begin: usize,
+    past_end: usize,
     reference: String,
     /// A.9.3.2 multi-line form (delimiters on separate lines), as used in front matter.
     multiline: bool,
@@ -126,6 +129,8 @@ fn find_blocks(text: &str) -> Vec<BlockInfo> {
             blocks.push(BlockInfo {
                 start: line_start,
                 end: line_end,
+                begin,
+                past_end,
                 reference: reference.to_string(),
                 multiline: text[after_begin..end_delim_start].contains('\n'),
             });
@@ -173,6 +178,24 @@ fn exclusion_span(text: &str, block: &BlockInfo) -> (usize, usize) {
         }
     }
     (start, block.end - start)
+}
+
+/// The hard binding exclusion proposed in c2pa-org/specs-core#2664, as `(start, length)`: only the
+/// bytes from the `BEGIN` delimiter through the `END` delimiter, so that the comment syntax and
+/// line terminators around them are hashed. `None` when `asset_type` is not structured text, when
+/// there is no block, or when delimiters on separate lines share those lines with anything else.
+pub(crate) fn delimited_span(
+    asset_type: &str,
+    input_stream: &mut dyn ReadSeek,
+) -> Option<(usize, usize)> {
+    comment_style(asset_type)?;
+    let text = text_common::read_text_stream(input_stream).ok()?;
+    let block = locate_block(&text)?;
+    let own_lines = block.start == block.begin
+        && text[block.past_end..block.end]
+            .trim_end_matches(['\r', '\n'])
+            .is_empty();
+    (!block.multiline || own_lines).then_some((block.begin, block.past_end - block.begin))
 }
 
 fn build_block_line(style: CommentStyle, reference: &str) -> String {
@@ -715,5 +738,41 @@ mod tests {
         let out = embed("js", &text, b"store");
         assert_eq!(count_blocks(&out), 1);
         assert_eq!(read_back("js", &out).unwrap(), b"store");
+    }
+
+    #[test]
+    fn delimited_span_covers_only_the_delimiters_and_reference() {
+        let span = |text: &str| {
+            delimited_span("md", &mut Cursor::new(text.as_bytes().to_vec()))
+                .map(|(start, len)| text[start..start + len].to_string())
+        };
+        let block = format!("{BEGIN_DELIMITER} https://example.org/m.c2pa {END_DELIMITER}");
+        assert_eq!(
+            span(&format!("---\n# {block}\na: b\n---\n")),
+            Some(block.clone())
+        );
+        assert_eq!(span(&format!("<!-- {block} -->\nbody\n")), Some(block));
+
+        let lines = format!("{BEGIN_DELIMITER}\nhttps://example.org/m.c2pa\n{END_DELIMITER}");
+        assert_eq!(
+            span(&format!("---\n{lines}\na: b\n---\n")),
+            Some(lines.clone())
+        );
+        assert_eq!(span(&format!("{lines} # note\nbody\n")), None);
+        assert_eq!(span("no block\n"), None);
+    }
+
+    /// A reference that ends its comment would put unhashed content outside it.
+    #[test]
+    fn a_reference_that_ends_its_comment_is_not_a_block() {
+        for reference in [
+            "https://example.org/*/body{color:red}/*x",
+            "https://example.org/--><script>alert(1)</script><!--x",
+            "data:application/c2pa;base64,AAAA--><x/>",
+            "https://example.org/\u{2028}x",
+        ] {
+            let text = format!("<!-- {BEGIN_DELIMITER} {reference} {END_DELIMITER} -->\nbody\n");
+            assert_eq!(count_blocks(&text), 0, "{reference}");
+        }
     }
 }
